@@ -1,0 +1,50 @@
+name: Update OpenMouse Desktop
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-openmouse-desktop
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Check for a new upstream release
+        id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/update.sh
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify package, udev rules, and NixOS module
+        if: steps.update.outputs.changed == 'true'
+        run: nix flake check --print-build-logs
+
+      - name: Commit and push
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          version=$(jq -r '.version' sources.json)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sources.json udev/
+          git commit -m "openmouse-desktop: update to ${version}"
+          git push
